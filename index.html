@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AUVORA — streaming</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/plyr/3.7.8/plyr.css">
 <style>
 :root{color-scheme:light}
 *{box-sizing:border-box;margin:0}
@@ -21,8 +22,13 @@ button{cursor:pointer}
 #admin label{display:block;margin-bottom:10px}
 #admin input:not([type=file]),#admin select{display:block;width:100%}
 .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
-dialog{margin:auto;width:min(760px,95vw);border:0;border-radius:18px;padding:14px}
-video{width:100%;aspect-ratio:16/9;background:#000;border-radius:10px}
+html{overflow-x:hidden}
+#tela{width:100vw;margin-left:calc(50% - 50vw);background:#000}
+#tela video{display:block;width:100%;aspect-ratio:16/9;max-height:80vh}
+#tela .plyr{--plyr-color-main:#5b3df5;max-height:80vh}
+#titulo{font-size:1.6rem;margin:18px 0 2px}
+#faixa{display:flex;gap:14px;overflow-x:auto;scroll-behavior:smooth;padding-bottom:12px}
+#faixa .card{flex:0 0 220px}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -44,15 +50,20 @@ video{width:100%;aspect-ratio:16/9;background:#000;border-radius:10px}
 
 <main id="m"></main>
 
+<section id="assistir" hidden>
+  <div id="tela"><video id="v" controls playsinline></video></div>
+  <h1 id="titulo"></h1>
+  <p id="camp"></p>
+  <p id="err" role="alert"></p>
+  <p><a href="#">← Voltar ao início</a></p>
+  <h2>Mais para assistir</h2>
+  <div id="faixa"></div>
+</section>
+
 <footer style="margin-top:48px;text-align:center;font-size:.85rem;color:#6b6890">© 2026 AUVORA. <span id="segredo">Todos os direitos reservados.</span></footer>
 
-<dialog id="d">
-  <video id="v" controls playsinline></video>
-  <p id="err" role="alert"></p>
-  <button id="x">Fechar</button>
-</dialog>
-
 <script src="https://cdnjs.cloudflare.com/ajax/libs/hls.js/1.5.13/hls.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/plyr/3.7.8/plyr.min.js"></script>
 <script>
 const $=id=>document.getElementById(id), ligas=["Brasileirão","Premier League","Champions League"];
 let videos=[],hls;
@@ -64,16 +75,16 @@ $("segredo").onclick=async()=>{
   if(s===null)return;
   const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s));
   if([...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("")!=="06d3e435d25e687b2337236fb8e31f96f7bbe994ec9399a1a7933aa89947de21")return alert("Senha incorreta.");
-  logado=true;await carregar();scrollTo(0,0);
+  logado=true;location.hash="";desenhar();rota();scrollTo(0,0);
 };
-$("link").onclick=e=>{e.preventDefault();logado=false;carregar()};
+$("link").onclick=e=>{e.preventDefault();logado=false;desenhar()};
 
 async function carregar(){
   let rascunho=null;
-  if(admin()) try{rascunho=JSON.parse(localStorage.getItem("auvora-admin"))}catch(e){}
+  try{rascunho=JSON.parse(localStorage.getItem("auvora-admin"))}catch(e){}
   if(rascunho) videos=rascunho;
   else try{const r=await fetch("catalogo.json",{cache:"no-store"});videos=r.ok?await r.json():[]}catch(e){videos=[]}
-  desenhar();
+  desenhar();rota();
 }
 function salvar(){
   try{localStorage.setItem("auvora-admin",JSON.stringify(videos));$("msg").textContent="Salvo neste navegador. Baixe o catalogo.json para publicar."}
@@ -81,15 +92,18 @@ function salvar(){
   desenhar();
 }
 function el(tag,props,...filhos){const e=Object.assign(document.createElement(tag),props);e.append(...filhos);return e}
+function cartao(v){
+  return el("div",{className:"card"},
+    v.capa?el("img",{src:v.capa,alt:""}):el("div",{className:"ph"}),
+    el("p",{textContent:v.nome}),
+    el("div",{className:"row"},el("button",{type:"button",textContent:"▶ Assistir",onclick:()=>location.hash="v="+videos.indexOf(v)})));
+}
 function desenhar(){
   $("admin").hidden=!admin();
   $("link").hidden=!admin();
   $("m").replaceChildren(...ligas.map(l=>{
     const itens=videos.filter(v=>v.liga===l).map(v=>{
-      const card=el("div",{className:"card"},
-        v.capa?el("img",{src:v.capa,alt:""}):el("div",{className:"ph"}),
-        el("p",{textContent:v.nome}),
-        el("div",{className:"row"},el("button",{textContent:"▶ Assistir",onclick:()=>tocar(v.url)})));
+      const card=cartao(v);
       if(admin()) card.lastChild.append(el("button",{textContent:"Remover",onclick:()=>{if(confirm("Remover "+v.nome+"?")){videos.splice(videos.indexOf(v),1);salvar()}}}));
       return card;
     });
@@ -120,7 +134,7 @@ $("imp").onchange=async e=>{
   catch(x){$("msg").textContent="Arquivo inválido. Escolha um catalogo.json."}
 };
 function tocar(url){
-  const v=$("v");$("err").textContent="";$("d").showModal();
+  const v=$("v");
   const falhou=()=>$("err").textContent="Não foi possível abrir o vídeo. O link pode ter expirado ou o servidor bloqueia este site.";
   if(window.Hls&&Hls.isSupported()){
     hls=new Hls();hls.on(Hls.Events.ERROR,(_,d)=>{if(d.fatal)falhou()});
@@ -128,8 +142,27 @@ function tocar(url){
   }else{v.src=url;v.onerror=falhou}
   v.play().catch(()=>{});
 }
-$("x").onclick=()=>$("d").close();
-$("d").onclose=()=>{if(hls){hls.destroy();hls=null}$("v").removeAttribute("src");$("v").load()};
+if(window.Plyr) new Plyr("#v");
+function parar(){
+  if(hls){hls.destroy();hls=null}
+  const v=$("v");v.onerror=null;v.pause();v.removeAttribute("src");v.load();$("err").textContent="";
+}
+function rota(){
+  parar();
+  const m=location.hash.match(/^#v=(\d+)$/),atual=m&&videos[m[1]];
+  $("assistir").hidden=!atual;$("m").hidden=!!atual;
+  $("admin").hidden=!!atual||!admin();
+  if(!atual)return;
+  $("titulo").textContent=atual.nome;$("camp").textContent=atual.liga;
+  $("faixa").replaceChildren(...videos.filter(x=>x!==atual).map(cartao));
+  $("faixa").scrollLeft=0;scrollTo(0,0);tocar(atual.url);
+}
+setInterval(()=>{
+  const f=$("faixa");
+  if($("assistir").hidden||f.matches(":hover,:focus-within")||matchMedia("(prefers-reduced-motion:reduce)").matches)return;
+  if(f.scrollLeft+f.clientWidth>=f.scrollWidth-5)f.scrollLeft=0;else f.scrollBy({left:234});
+},3000);
+onhashchange=rota;
 carregar();
 </script>
 </body>
